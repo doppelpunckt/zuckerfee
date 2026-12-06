@@ -58,6 +58,7 @@
   <div id="label">Tage abgehakt</div>
   <button id="btn" type="button" disabled>Heute abhaken</button>
   <div id="status"></div>
+  <div id="debug" style="font-size:.75rem;color:var(--muted);text-align:center;word-break:break-all;"></div>
 
 <script>
   // Spalte "Datum" in der Tabelle "Checkins" (Typ: Datum) wird hier erwartet.
@@ -65,7 +66,9 @@
   const countEl = document.getElementById('count');
   const statusEl = document.getElementById('status');
 
-  let checkinDays = new Set(); // Datumswerte als Sekunden seit 1970 (UTC-Mitternacht)
+  const DEBUG = true; // auf false setzen, sobald alles läuft
+  const debugEl = document.getElementById('debug');
+  let checkinDays = new Set(); // Tage seit 1970 als ganze Zahlen
   let ready = false;
   let datumColumn = 'Datum'; // echter Spaltenname, kommt aus der Zuordnung
 
@@ -73,6 +76,19 @@
   function todayStamp() {
     const d = new Date();
     return Date.UTC(d.getFullYear(), d.getMonth(), d.getDate()) / 1000;
+  }
+
+  function todayDay() { return Math.floor(todayStamp() / 86400); }
+
+  // Wandelt einen Datumswert aus Grist in eine Tageszahl um (Zahl, Text oder Date)
+  function toDay(v) {
+    if (v instanceof Date) return Math.floor(v.getTime() / 86400000);
+    if (typeof v === 'number') return Math.floor((v > 1e11 ? v / 1000 : v) / 86400);
+    if (typeof v === 'string' && v) {
+      const t = Date.parse(v);
+      return isNaN(t) ? null : Math.floor(t / 86400000);
+    }
+    return null;
   }
 
   function setStatus(text, isError) {
@@ -83,7 +99,7 @@
   function render() {
     if (!ready) return;
     countEl.textContent = checkinDays.size;
-    const doneToday = checkinDays.has(todayStamp());
+    const doneToday = checkinDays.has(todayDay());
     btn.disabled = doneToday;
     btn.textContent = doneToday ? 'Heute abgehakt' : 'Heute abhaken';
     if (doneToday) setStatus('Morgen kannst du wieder abhaken.');
@@ -104,10 +120,17 @@
       setStatus('Bitte im Widget-Menü die Spalte "Datum" zuordnen.', true);
       return;
     }
+    const raw = mapped.map(function (r) { return r.Datum; });
     checkinDays = new Set(
-      mapped.map(function (r) { return r.Datum; })
-            .filter(function (v) { return typeof v === 'number'; })
+      raw.map(toDay).filter(function (d) { return d !== null; })
     );
+    if (DEBUG) {
+      debugEl.textContent = 'Zeilen: ' + mapped.length +
+        ' | gültige Tage: ' + checkinDays.size +
+        ' | erste Werte: ' + JSON.stringify(raw.slice(0, 3)) +
+        ' (' + raw.slice(0, 3).map(function (v) { return typeof v; }).join(', ') + ')' +
+        ' | heute: ' + todayStamp();
+    }
     ready = true;
     setStatus('');
     render();
@@ -115,13 +138,13 @@
 
   btn.addEventListener('click', async function () {
     const stamp = todayStamp();
-    if (checkinDays.has(stamp)) return;   // zweite Absicherung
+    if (checkinDays.has(todayDay())) return;   // zweite Absicherung
     btn.disabled = true;                  // sofort sperren gegen Doppelklick
     try {
       const fields = {};
       fields[datumColumn] = stamp;
       await grist.getTable().create({ fields: fields });
-      checkinDays.add(stamp);
+      checkinDays.add(todayDay());
       setStatus('');
       render();
     } catch (err) {
