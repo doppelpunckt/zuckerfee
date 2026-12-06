@@ -1,0 +1,133 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Streak-Zähler</title>
+
+<!--
+  WICHTIG: Diese Adresse auf eure Grist-Instanz anpassen, z. B.
+  https://grist.meine-firma.local/grist-plugin-api.js
+  Die Datei liefert Grist selbst aus, es ist keine Internetverbindung nötig.
+-->
+<script src="https://DEINE-GRIST-ADRESSE/grist-plugin-api.js"></script>
+
+<style>
+  :root {
+    --text: #1f2933;
+    --muted: #6b7785;
+    --accent: #1b6b5a;
+    --accent-text: #ffffff;
+    --disabled-bg: #e3e7eb;
+    --disabled-text: #7b8794;
+    --error: #b42318;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --text: #e8ecef;
+      --muted: #9aa5b1;
+      --accent: #4cb59c;
+      --accent-text: #0e2a24;
+      --disabled-bg: #2c333a;
+      --disabled-text: #7b8794;
+      --error: #f97066;
+    }
+  }
+  html, body { height: 100%; margin: 0; background: transparent; }
+  body {
+    display: flex; flex-direction: column; align-items: center; justify-content: center;
+    gap: 14px; padding: 16px; box-sizing: border-box;
+    font-family: system-ui, -apple-system, "Segoe UI", sans-serif; color: var(--text);
+  }
+  #count { font-size: 4.5rem; font-weight: 700; line-height: 1; font-variant-numeric: tabular-nums; }
+  #label { margin-top: -6px; color: var(--muted); font-size: .95rem; }
+  button {
+    font: inherit; font-weight: 600; padding: 12px 28px; border: 0; border-radius: 8px;
+    background: var(--accent); color: var(--accent-text); cursor: pointer;
+  }
+  button:focus-visible { outline: 3px solid var(--text); outline-offset: 2px; }
+  button:disabled { background: var(--disabled-bg); color: var(--disabled-text); cursor: default; }
+  #status { min-height: 1.2em; font-size: .9rem; color: var(--muted); text-align: center; }
+  #status.error { color: var(--error); }
+</style>
+</head>
+<body>
+  <div id="count">–</div>
+  <div id="label">Tage abgehakt</div>
+  <button id="btn" type="button" disabled>Heute abhaken</button>
+  <div id="status"></div>
+
+<script>
+  // Spalte "Datum" in der Tabelle "Checkins" (Typ: Datum) wird hier erwartet.
+  const btn = document.getElementById('btn');
+  const countEl = document.getElementById('count');
+  const statusEl = document.getElementById('status');
+
+  let checkinDays = new Set(); // Datumswerte als Sekunden seit 1970 (UTC-Mitternacht)
+  let ready = false;
+
+  // Heutiges Datum (lokale Zeitzone) im selben Format wie eine Grist-Datumsspalte
+  function todayStamp() {
+    const d = new Date();
+    return Date.UTC(d.getFullYear(), d.getMonth(), d.getDate()) / 1000;
+  }
+
+  function setStatus(text, isError) {
+    statusEl.textContent = text || '';
+    statusEl.classList.toggle('error', !!isError);
+  }
+
+  function render() {
+    if (!ready) return;
+    countEl.textContent = checkinDays.size;
+    const doneToday = checkinDays.has(todayStamp());
+    btn.disabled = doneToday;
+    btn.textContent = doneToday ? 'Heute abgehakt' : 'Heute abhaken';
+    if (doneToday) setStatus('Morgen kannst du wieder abhaken.');
+    else if (!statusEl.classList.contains('error')) setStatus('');
+  }
+
+  grist.ready({
+    requiredAccess: 'full',
+    columns: [{ name: 'Datum', type: 'Date', title: 'Datum' }]
+  });
+
+  grist.onRecords(function (records) {
+    const mapped = grist.mapColumnNames(records);
+    if (!mapped) {
+      ready = false;
+      btn.disabled = true;
+      setStatus('Bitte im Widget-Menü die Spalte "Datum" zuordnen.', true);
+      return;
+    }
+    checkinDays = new Set(
+      mapped.map(function (r) { return r.Datum; })
+            .filter(function (v) { return typeof v === 'number'; })
+    );
+    ready = true;
+    setStatus('');
+    render();
+  });
+
+  btn.addEventListener('click', async function () {
+    const stamp = todayStamp();
+    if (checkinDays.has(stamp)) return;   // zweite Absicherung
+    btn.disabled = true;                  // sofort sperren gegen Doppelklick
+    try {
+      await grist.getTable().create({
+        fields: grist.mapColumnNamesBack({ Datum: stamp })
+      });
+      checkinDays.add(stamp);
+      setStatus('');
+      render();
+    } catch (err) {
+      setStatus('Speichern fehlgeschlagen: ' + (err && err.message ? err.message : err), true);
+      btn.disabled = false;
+    }
+  });
+
+  // Nach Mitternacht wird der Button von selbst wieder aktiv
+  setInterval(render, 60 * 1000);
+</script>
+</body>
+</html>
