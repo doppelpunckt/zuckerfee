@@ -67,6 +67,7 @@
 
   let checkinDays = new Set(); // Datumswerte als Sekunden seit 1970 (UTC-Mitternacht)
   let ready = false;
+  let datumColumn = 'Datum'; // echter Spaltenname, kommt aus der Zuordnung
 
   // Heutiges Datum (lokale Zeitzone) im selben Format wie eine Grist-Datumsspalte
   function todayStamp() {
@@ -94,8 +95,9 @@
     columns: [{ name: 'Datum', type: 'Date', title: 'Datum' }]
   });
 
-  grist.onRecords(function (records) {
+  grist.onRecords(function (records, mappings) {
     const mapped = grist.mapColumnNames(records);
+    if (mappings && mappings.Datum) datumColumn = mappings.Datum;
     if (!mapped) {
       ready = false;
       btn.disabled = true;
@@ -116,9 +118,9 @@
     if (checkinDays.has(stamp)) return;   // zweite Absicherung
     btn.disabled = true;                  // sofort sperren gegen Doppelklick
     try {
-      await grist.getTable().create({
-        fields: grist.mapColumnNamesBack({ Datum: stamp })
-      });
+      const fields = {};
+      fields[datumColumn] = stamp;
+      await grist.getTable().create({ fields: fields });
       checkinDays.add(stamp);
       setStatus('');
       render();
